@@ -1,0 +1,19 @@
+# secrets and personal data - never commit these
+.env
+data/
+prompts/agent_extra.md
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

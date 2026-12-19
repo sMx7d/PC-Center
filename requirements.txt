@@ -1,0 +1,13 @@
+# Python 3.14 / Windows 11.   pip install -r requirements.txt
+pyTelegramBotAPI
+psutil
+mss
+Pillow
+pyautogui
+pyperclip
+openai
+sounddevice
+tzdata
+
+# Optional: exact volume readout / set-to-N% (without it the volume buttons still work via media keys)
+pycaw
