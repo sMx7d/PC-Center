@@ -91,25 +91,60 @@ def _strip_tags(text: str) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", text))
 
 
+_TAG_RE = re.compile(r"<(/?)([a-zA-Z0-9-]+)(?:\s[^>]*)?>")
+
+
+def _update_tag_stack(chunk: str, stack: list[tuple[str, str]]) -> None:
+    for m in _TAG_RE.finditer(chunk):
+        closing, name = m.group(1) == "/", m.group(2).lower()
+        if closing:
+            for i in range(len(stack) - 1, -1, -1):
+                if stack[i][0] == name:
+                    stack.pop(i)
+                    break
+        else:
+            stack.append((name, m.group(0)))
+
+
+def _safe_cut(line: str, limit: int) -> int:
+    cut = min(len(line), limit)
+    lt = line.rfind("<", 0, cut)
+    if lt != -1 and ">" not in line[lt:cut]:
+        cut = lt
+    amp = line.rfind("&", 0, cut)
+    if amp != -1 and ";" not in line[amp:cut] and cut - amp < 12:
+        cut = amp
+    return cut if cut > 0 else min(len(line), limit)
+
+
 def _split(text: str, limit: int = 3900) -> list[str]:
     if len(text) <= limit:
         return [text]
-    parts, cur = [], ""
+    raw_parts, cur = [], ""
     for line in text.split("\n"):
         while len(line) > limit:
             if cur:
-                parts.append(cur)
+                raw_parts.append(cur)
                 cur = ""
-            parts.append(line[:limit])
-            line = line[limit:]
+            cut = _safe_cut(line, limit)
+            raw_parts.append(line[:cut])
+            line = line[cut:]
         if len(cur) + len(line) + 1 > limit:
-            parts.append(cur)
+            raw_parts.append(cur)
             cur = line
         else:
             cur = f"{cur}\n{line}" if cur else line
     if cur:
-        parts.append(cur)
-    return parts
+        raw_parts.append(cur)
+    # Balance any HTML tags split across chunks so Telegram doesn't reject them
+    out: list[str] = []
+    stack: list[tuple[str, str]] = []
+    for chunk in raw_parts:
+        prefix = "".join(open_tag for _, open_tag in stack)
+        _update_tag_stack(chunk, stack)
+        suffix = "".join(f"</{name}>" for name, _ in reversed(stack))
+        out.append(prefix + chunk + suffix)
+    return out
 
 
 # ── send / edit ─────────────────────────────────────────────────────────────
@@ -170,7 +205,11 @@ def _send_file(method, file_obj, *, caption=None, markup=None, name=None, kind="
             if _is_parse_error(e):
                 caption = _strip_tags(caption or "")
                 kw["parse_mode"] = ""
-            elif isinstance(e, apihelper.ApiTelegramException) and 400 <= (e.error_code or 0) < 500 and e.error_code != 429:
+            elif isinstance(e, apihelper.ApiTelegramException) and e.error_code == 429:
+                wait = (e.result_json or {}).get("parameters", {}).get("retry_after", 2)
+                time.sleep(min(int(wait) + 1, 30))
+                continue
+            elif isinstance(e, apihelper.ApiTelegramException) and 400 <= (e.error_code or 0) < 500:
                 raise
             time.sleep(1.5 * (attempt + 1))
     assert last is not None
@@ -199,26 +238,37 @@ def notify(text: str, kind: str = "alert", markup=None) -> None:
 
 
 def _sender_loop() -> None:
+    deferred: list[tuple[float, float, str, str, object, float]] = []
     while True:
-        ts, text, kind, markup = _q.get()
-        while not owner.get():           # not paired yet: hold the message until there is someone to tell
-            time.sleep(2)
-        delay = 2.0
-        while True:
+        now = time.time()
+        item = None
+        if deferred:
+            deferred.sort(key=lambda x: x[0])
+            if deferred[0][0] <= now:
+                _, ts, text, kind, markup, delay = deferred.pop(0)
+                item = (ts, text, kind, markup, delay)
+        if item is None:
+            timeout = max(0.2, min(2.0, deferred[0][0] - now)) if deferred else None
             try:
-                body = text if time.time() - ts < 60 else t("tg.delayed", clock=timeutil.fmt_clock(ts), text=text)
-                send(body, markup, kind=kind, tries=1)
-                break
-            except apihelper.ApiTelegramException as e:
-                if (e.error_code or 0) in (400, 403):
-                    log.warning("notification dropped (%s): %s", e, text[:60])
-                    break
-            except Exception:
-                pass
-            if time.time() - ts > 6 * 3600:
-                break
-            time.sleep(delay)
-            delay = min(delay * 2, 60)
+                ts, text, kind, markup = _q.get(timeout=timeout)
+                item = (ts, text, kind, markup, 2.0)
+            except queue.Empty:
+                continue
+        ts, text, kind, markup, delay = item
+        if not owner.get():              # not paired yet: re-queue briefly without blocking new items forever
+            deferred.append((time.time() + 2.0, ts, text, kind, markup, delay))
+            continue
+        try:
+            body = text if time.time() - ts < 60 else t("tg.delayed", clock=timeutil.fmt_clock(ts), text=text)
+            send(body, markup, kind=kind, tries=1)
+        except apihelper.ApiTelegramException as e:
+            if (e.error_code or 0) in (400, 403):
+                log.warning("notification dropped (%s): %s", e, text[:60])
+            elif time.time() - ts <= 6 * 3600:
+                deferred.append((time.time() + delay, ts, text, kind, markup, min(delay * 2, 60.0)))
+        except Exception:
+            if time.time() - ts <= 6 * 3600:
+                deferred.append((time.time() + delay, ts, text, kind, markup, min(delay * 2, 60.0)))
 
 
 def start_sender() -> None:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+import types
 
 from .. import ai_core, features, filesvc, i18n, monitors, owner, router, store, tg
 from ..logs import log
@@ -162,6 +163,10 @@ def _handle_voice(m) -> None:
     features.need("ai.voice")
     if not ai_core._guard_ready():
         return
+    pending_text = router.has_pending(m.chat.id, "text")
+    if not pending_text and ai_core.is_busy():
+        tg.send(t("ai_core.still_working_on_the_previous"), kb([B(t("ai_core.stop"), "ai:stop")]))
+        return
     if (m.voice.file_size or 0) > filesvc.MAX_RECEIVE:
         tg.send(t("inbox.that_voice_message_is_too"))
         return
@@ -171,6 +176,12 @@ def _handle_voice(m) -> None:
         tg.send(t("inbox.i_couldn_t_make_out"))
         return
     tg.send(f"🎙 <i>{tg.esc(text)}</i>")
+    p = router.take_pending(m.chat.id, "text")
+    if p:
+        proxy = types.SimpleNamespace(chat=m.chat, from_user=m.from_user, message_id=m.message_id,
+                                      text=text, content_type="text")
+        _run_pending(p, proxy)
+        return
     ai_core.start_run(text)
 
 

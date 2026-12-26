@@ -63,12 +63,13 @@ def _describe(q: str) -> None:
     if not ai_core._guard_ready():
         return
     try:
-        buf = control.screenshot(0)
+        buf = control.screenshot(0, max_side=1600)
     except inputctl.ScreenLocked:
         tg.send(t("ai.the_pc_is_locked_nothing"))
         return
+    jpeg = buf.getvalue()
     tg.send_photo(buf, caption="👀 " + timeutil.fmt_stamp())
-    answer = ai_core.describe_screen("" if q in (".", "") else q)
+    answer = ai_core.describe_screen("" if q in (".", "") else q, jpeg=jpeg)
     tg.send(tg.md_to_html(answer) or t("ai.no_answer"), kb([B(t("ai.again"), "ai:screen"), B(t("common.ai"), "ai:menu")]))
 
 

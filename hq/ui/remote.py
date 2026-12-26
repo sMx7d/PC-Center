@@ -21,7 +21,7 @@ def _menu(ctx):
         [B_if("rc.keys", t("remote.hotkeys"), "rc:keys"), B_if("rc.open", t("remote.open_launch"), "rc:open")],
         [B_if("rc.kill", t("remote.kill_app"), "rc:kill"), B_if("rc.popup", t("remote.popup"), "rc:popup")],
         [B_if("rc.tts", t("remote.speak"), "rc:say"), B_if("rc.minimize", t("remote.minimize_all"), "rc:minall")],
-        [B_if("rc.closeall", t("remote.close_all_windows"), "rc:closeall")],
+        [B_if("rc.open", t("remote.windows"), "rc:wins"), B_if("rc.closeall", t("remote.close_all_windows"), "rc:closeall")],
         back()))
 
 
@@ -453,6 +453,54 @@ def _say(ctx):
 
 
 # ── windows ─────────────────────────────────────────────────────────────────
+@action("rc", "wins")
+def _wins(ctx):
+    features.need("rc.open")
+    wins = winapi.app_windows(exclude_pids=control._own_pids())
+    if not wins:
+        ctx.show(t("remote.no_open_windows"), kb([B(t("common.refresh"), "rc:wins")], back("rc:menu")))
+        return
+    rows = [[B(f"🪟 {w['title'][:45]}", f"rc:win:{w['hwnd']}")] for w in wins[:12]]
+    rows.append([B(t("common.refresh"), "rc:wins"), B(t("common.back"), "rc:menu")])
+    ctx.show(t("remote.open_windows_title", n=len(wins)), kb(*rows))
+
+
+@action("rc", "win")
+def _win_detail(ctx):
+    features.need("rc.open")
+    hwnd = int(ctx.arg(0, "0") or 0)
+    win = next((w for w in winapi.app_windows(exclude_pids=control._own_pids()) if w["hwnd"] == hwnd), None)
+    if not win:
+        ctx.answer(t("remote.window_not_found"), alert=True)
+        _wins(ctx)
+        return
+    ctx.show(f"🪟 <b>{tg.esc(win['title'])}</b>", kb(
+        [B(t("remote.window_focus"), f"rc:wact:focus:{hwnd}"),
+         B(t("remote.window_minimize"), f"rc:wact:min:{hwnd}"),
+         B(t("remote.window_close"), f"rc:wact:close:{hwnd}")],
+        back("rc:wins")))
+
+
+@action("rc", "wact")
+def _win_act(ctx):
+    op, hwnd = ctx.arg(0), int(ctx.arg(1, "0") or 0)
+    if op == "focus":
+        features.need("rc.open")
+        ok = winapi.focus_window(hwnd)
+        ctx.answer(t("remote.window_focused") if ok else t("remote.window_not_found"), alert=not ok)
+        _wins(ctx)
+    elif op == "min":
+        features.need("rc.minimize")
+        ok = winapi.minimize_window(hwnd)
+        ctx.answer(t("remote.minimized") if ok else t("remote.window_not_found"), alert=not ok)
+        _wins(ctx)
+    elif op == "close":
+        features.need("rc.closeall")
+        ok = winapi.close_window(hwnd)
+        ctx.answer(t("remote.window_closed") if ok else t("remote.window_not_found"), alert=not ok)
+        _wins(ctx)
+
+
 @action("rc", "minall")
 def _minall(ctx):
     features.need("rc.minimize")

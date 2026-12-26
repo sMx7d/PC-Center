@@ -175,6 +175,17 @@ def ask(prompt: str, handler: Callable, *, accept=("text",), ttl: int = 300, ext
         raise
 
 
+def has_pending(chat_id: int, content_type: str) -> bool:
+    with _pending_lock:
+        p = _pending.get(chat_id)
+        if not p:
+            return False
+        if p.expires < time.time():
+            _pending.pop(chat_id, None)
+            return False
+        return content_type in p.accept
+
+
 def take_pending(chat_id: int, content_type: str) -> Optional[Pending]:
     with _pending_lock:
         p = _pending.get(chat_id)

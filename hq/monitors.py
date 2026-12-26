@@ -9,6 +9,7 @@ Alerts go through tg.notify() (queued, retried, mute-aware).
 from __future__ import annotations
 
 import gc
+import json
 import os
 import threading
 import time
@@ -79,7 +80,7 @@ def _tick_resources(now: float) -> None:
     th = store.settings.get("thresholds") or {}
     sustain = max(10, int(th.get("sustain_sec", 60)))
     cooldown = max(1, int(th.get("cooldown_min", 15))) * 60
-    samples = {"cpu": psutil.cpu_percent(None), "ram": psutil.virtual_memory().percent}
+    samples = {"cpu": sysinfo.cpu_percent(), "ram": psutil.virtual_memory().percent}
     journal.peak("cpu_peak", samples["cpu"])
     journal.peak("ram_peak", samples["ram"])
     for kind, val in samples.items():
@@ -243,19 +244,58 @@ def _tick_report(now: float) -> None:
 
 
 # ── heartbeat / housekeeping ────────────────────────────────────────────────
+_HB_FILE = config.DATA_DIR / "heartbeat.json"
+_hb_lock = threading.Lock()
+
+
+def _write_heartbeat(data: dict) -> None:
+    with _hb_lock:
+        try:
+            tmp = _HB_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(tmp, _HB_FILE)
+        except OSError:
+            pass
+
+
+def _read_heartbeat() -> dict:
+    with _hb_lock:
+        try:
+            data = json.loads(_HB_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return store.state.get("heartbeat") or {}
+
+
 def _heartbeat(now: float) -> None:
     lp = store.state.get("last_power") or {}
     planned = lp.get("action") in ("shutdown", "restart", "safe_mode") and now - float(lp.get("ts", 0) or 0) < 180
-    store.state.set("heartbeat", {"alive": now, "clean": bool(planned)})
+    _write_heartbeat({"alive": now, "clean": bool(planned)})
 
 
 def mark_clean_exit() -> None:
-    store.state.set("heartbeat", {"alive": time.time(), "clean": True})
+    _write_heartbeat({"alive": time.time(), "clean": True})
+
+
+def _cleanup_tmp(max_age: float = 3600.0) -> None:
+    cutoff = time.time() - max_age
+    try:
+        with os.scandir(config.TMP_DIR) as it:
+            for e in it:
+                try:
+                    if e.is_file(follow_symlinks=False) and e.stat().st_mtime < cutoff:
+                        os.unlink(e.path)
+                except OSError:
+                    continue
+    except OSError:
+        pass
 
 
 # ── threads ─────────────────────────────────────────────────────────────────
 def _fast_loop() -> None:
-    psutil.cpu_percent(None)
+    sysinfo.cpu_percent()
     last = time.time()
     nxt = {"watch": 0.0, "usb": 0.0, "dl": 0.0, "res": 0.0, "report": 0.0, "hb": 0.0, "gc": time.time() + 600}
     while not _stop.wait(1.0):
@@ -279,6 +319,7 @@ def _fast_loop() -> None:
                     log.exception("monitor task %s failed", name)
         if now >= nxt["gc"]:
             nxt["gc"] = now + 600
+            _cleanup_tmp()
             gc.collect()
             winapi.trim_memory()
 
@@ -350,7 +391,7 @@ def _unexpected_shutdown() -> bool | None:
 
 
 def startup_text() -> tuple[str, list]:
-    hb = store.state.get("heartbeat") or {}
+    hb = _read_heartbeat()
     last_power = store.state.get("last_power") or {}
     boot = psutil.boot_time()
     now = time.time()

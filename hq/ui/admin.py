@@ -91,11 +91,13 @@ def _al(ctx):
 def _mute(ctx):
     op = ctx.arg(0)
     if op == "on":
+        store.settings.set("alerts.mute_until", 0)
         store.settings.set("alerts.mute", True)
     elif op == "off":
         store.settings.set("alerts.mute", False)
         store.settings.set("alerts.mute_until", 0)
     else:
+        store.settings.set("alerts.mute", False)
         store.settings.set("alerts.mute_until", time.time() + int(op) * 60)
     _al(ctx)
 

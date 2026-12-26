@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import io
 import os
-import shutil
 import subprocess
 import threading
 import time
@@ -168,7 +167,7 @@ def speak(text: str) -> None:
     script = ("Add-Type -AssemblyName System.Speech; "
               "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak($env:HQ_TTS_TEXT)")
     subprocess.Popen(
-        [shutil.which("pwsh") or "powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
+        ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
         env={**os.environ, "HQ_TTS_TEXT": text[:1500]}, creationflags=CREATE_NO_WINDOW,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -306,6 +305,22 @@ def graceful_close_apps(timeout: float = 10.0) -> tuple[int, list[str]]:
 
 def minimize_all() -> None:
     inputctl.press("win+m")
+
+
+def focus_window(query: str) -> dict:
+    """Bring the first open window whose title contains query (case-insensitive) to the foreground."""
+    q = (query or "").strip().lower()
+    wins = winapi.app_windows(exclude_pids=_own_pids())
+    if q:
+        hit = next((w for w in wins if q in w["title"].lower()), None)
+        if hit:
+            ok = winapi.focus_window(hit["hwnd"])
+            return {"ok": ok, "title": hit["title"]}
+    return {"ok": False, "error": "no matching window found", "open_windows": [w["title"] for w in wins[:15]]}
+
+
+def minimize_window(hwnd: int) -> bool:
+    return winapi.minimize_window(hwnd)
 
 
 # ── microphone ──────────────────────────────────────────────────────────────

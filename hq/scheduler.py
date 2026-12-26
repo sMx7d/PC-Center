@@ -98,22 +98,26 @@ def _pop_due(now: float) -> list[dict]:
 
 def _loop() -> None:
     while not _stop.is_set():
-        now = time.time()
-        for j in store.state.get("jobs", []):
-            if not j.get("warned") and j.get("warn_at") and j["warn_at"] <= now < j["when"]:
-                _mark_warned(j["id"])
-                _call(WARN_HANDLERS.get(j["kind"]), j)
-        for j in _pop_due(now):
-            _call(HANDLERS.get(j["kind"]), j)
+        try:
+            now = time.time()
+            for j in store.state.get("jobs", []):
+                if not j.get("warned") and j.get("warn_at") and j["warn_at"] <= now < j["when"]:
+                    _mark_warned(j["id"])
+                    _call(WARN_HANDLERS.get(j["kind"]), j)
+            for j in _pop_due(now):
+                _call(HANDLERS.get(j["kind"]), j)
 
-        times = []
-        for j in store.state.get("jobs", []):
-            times.append(j["when"])
-            if j.get("warn_at") and not j.get("warned"):
-                times.append(j["warn_at"])
-        timeout = 30.0 if not times else max(0.5, min(30.0, min(times) - time.time()))
-        _wake.wait(timeout)
-        _wake.clear()
+            times = []
+            for j in store.state.get("jobs", []):
+                times.append(j["when"])
+                if j.get("warn_at") and not j.get("warned"):
+                    times.append(j["warn_at"])
+            timeout = 30.0 if not times else max(0.5, min(30.0, min(times) - time.time()))
+            _wake.wait(timeout)
+            _wake.clear()
+        except Exception:
+            log.exception("scheduler loop error - retrying in 2 s")
+            _stop.wait(2.0)
 
 
 def _call(fn, job: dict) -> None:

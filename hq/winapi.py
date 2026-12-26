@@ -84,11 +84,22 @@ def primary_size() -> tuple[int, int]:
     return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
 
 
+_dll_cache: dict[str, ctypes.WinDLL] = {}
+
+
+def _dll(name: str) -> ctypes.WinDLL:
+    d = _dll_cache.get(name)
+    if d is None:
+        d = ctypes.WinDLL(name)
+        _dll_cache[name] = d
+    return d
+
+
 def is_admin() -> bool:
     if not IS_WIN:
         return os.geteuid() == 0 if hasattr(os, "geteuid") else False
     try:
-        return bool(ctypes.WinDLL("shell32").IsUserAnAdmin())
+        return bool(_dll("shell32").IsUserAnAdmin())
     except Exception:
         return False
 
@@ -119,7 +130,7 @@ def trim_memory() -> None:
     if not IS_WIN:
         return
     try:
-        psapi = ctypes.WinDLL("psapi")
+        psapi = _dll("psapi")
         psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
         psapi.EmptyWorkingSet(kernel32.GetCurrentProcess())
     except Exception:
@@ -229,6 +240,27 @@ def close_window(hwnd) -> bool:
     return bool(IS_WIN and user32.PostMessageW(hwnd, WM_CLOSE, 0, 0))
 
 
+def focus_window(hwnd) -> bool:
+    """Restore (if minimized) and bring a window to the foreground."""
+    if not IS_WIN or not hwnd:
+        return False
+    try:
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        return bool(user32.SetForegroundWindow(hwnd))
+    except Exception:
+        return False
+
+
+def minimize_window(hwnd) -> bool:
+    if not IS_WIN or not hwnd:
+        return False
+    try:
+        return bool(user32.ShowWindow(hwnd, 6))  # SW_MINIMIZE
+    except Exception:
+        return False
+
+
 def is_zoomed(hwnd) -> bool:
     return bool(IS_WIN and user32.IsZoomed(hwnd))
 
@@ -265,7 +297,7 @@ def suspend(hibernate: bool = False) -> None:
     """Sleep the PC. Called through ctypes (NOT rundll32) so it sleeps even when hibernation is enabled."""
     if not IS_WIN:
         return
-    fn = ctypes.WinDLL("powrprof").SetSuspendState
+    fn = _dll("powrprof").SetSuspendState
     fn.argtypes = [wintypes.BOOLEAN, wintypes.BOOLEAN, wintypes.BOOLEAN]
     fn(bool(hibernate), True, False)
 
@@ -302,7 +334,7 @@ def usb_devices() -> dict[str, str]:
     if not IS_WIN:
         return {}
     try:
-        cfg = ctypes.WinDLL("cfgmgr32")
+        cfg = _dll("cfgmgr32")
         flags = 0x1 | 0x100  # FILTER_ENUMERATOR | FILTER_PRESENT
         n = wintypes.ULONG(0)
         if cfg.CM_Get_Device_ID_List_SizeW(ctypes.byref(n), "USB", flags) != 0 or n.value <= 1:
@@ -327,7 +359,7 @@ def usb_describe(device_id: str) -> str:
     if not IS_WIN:
         return short
     try:
-        cfg = ctypes.WinDLL("cfgmgr32")
+        cfg = _dll("cfgmgr32")
         inst = wintypes.DWORD(0)
         if cfg.CM_Locate_DevNodeW(ctypes.byref(inst), device_id, 0) != 0:
             return short
@@ -358,7 +390,7 @@ def known_folder(name: str) -> Path:
     name = name.lower()
     if IS_WIN and name in _KF:
         try:
-            ole32 = ctypes.WinDLL("ole32")
+            ole32 = _dll("ole32")
             guid = ctypes.create_string_buffer(16)
             ole32.CLSIDFromString.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p]
             if ole32.CLSIDFromString(_KF[name], guid) == 0:

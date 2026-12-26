@@ -14,6 +14,23 @@ from .tg import esc
 from .i18n import t
 
 _attn_cache: dict = {"t": 0.0, "v": []}
+_cpu_lock = threading.Lock()
+_cpu_cache: dict = {"t": 0.0, "v": 0.0}
+
+
+def cpu_percent(interval: float = 0.0) -> float:
+    """Serialized CPU% reader so concurrent monitors/menus/reports don't reset each other's baseline."""
+    with _cpu_lock:
+        now = time.time()
+        if interval > 0:
+            val = float(psutil.cpu_percent(interval=interval))
+            _cpu_cache["t"], _cpu_cache["v"] = time.time(), val
+            return val
+        if _cpu_cache["t"] > 0 and now - _cpu_cache["t"] < 2.0:
+            return float(_cpu_cache["v"])
+        val = float(psutil.cpu_percent(None))
+        _cpu_cache["t"], _cpu_cache["v"] = now, val
+        return val
 
 
 def bar(percent: float, width: int = 10) -> str:
@@ -68,7 +85,7 @@ def _user() -> str:
 
 
 def info_text() -> str:
-    cpu = psutil.cpu_percent(interval=0.3)
+    cpu = cpu_percent(interval=0.3)
     vm = psutil.virtual_memory()
     try:
         freq = psutil.cpu_freq()
@@ -93,7 +110,7 @@ def info_dict() -> dict:
     vm = psutil.virtual_memory()
     return {
         "host": socket.gethostname(), "user": _user(),
-        "cpu_percent": psutil.cpu_percent(interval=0.3),
+        "cpu_percent": cpu_percent(interval=0.3),
         "ram_percent": vm.percent, "ram_used_gb": round(vm.used / 1024 ** 3, 1),
         "ram_total_gb": round(vm.total / 1024 ** 3, 1),
         "disks": [{"drive": d["mount"], "percent": d["percent"], "free_gb": round(d["free"] / 1024 ** 3, 1)}
@@ -212,7 +229,7 @@ def attention(check_net: bool = True) -> list[tuple[str, str]]:
     vm = psutil.virtual_memory()
     if vm.percent >= th.get("ram", 90):
         out.append(("warn", t("sysinfo.ram_is_at", percent=vm.percent)))
-    cpu = psutil.cpu_percent(None)
+    cpu = cpu_percent()
     if cpu >= th.get("cpu", 90):
         out.append(("warn", t("sysinfo.cpu_is_at", cpu=cpu)))
     days = uptime() / 86400

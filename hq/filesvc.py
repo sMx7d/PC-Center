@@ -6,6 +6,7 @@ Folders are zipped; files over 49 MB are split into parts (join with `copy /b`).
 from __future__ import annotations
 
 import fnmatch
+import io
 import os
 import re
 import shutil
@@ -154,13 +155,9 @@ def send_path(path: Path | str, chat_id: int | None = None) -> str:
             for i in range(parts):
                 chunk = src.read(MAX_SEND)
                 part_name = f"{p.name}.{i + 1:03d}"
-                part_path = config.TMP_DIR / f"{p.name}.{uuid.uuid4().hex[:8]}.{i + 1:03d}"
-                part_path.write_bytes(chunk)
-                try:
-                    with open(part_path, "rb") as f:
-                        tg.send_document(f, caption=t("filesvc.part", value=i + 1, parts=parts), name=part_name, chat_id=chat_id)
-                finally:
-                    part_path.unlink(missing_ok=True)
+                buf = io.BytesIO(chunk)
+                buf.name = part_name
+                tg.send_document(buf, caption=t("filesvc.part", value=i + 1, parts=parts), name=part_name, chat_id=chat_id)
         return (t("filesvc.sent_parts_of_join_on", parts=parts, name=tg.esc(p.name)))
     finally:
         if temp:
